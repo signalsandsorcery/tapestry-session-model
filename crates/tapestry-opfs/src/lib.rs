@@ -236,7 +236,11 @@ pub struct OpfsSlabLock {
 
 impl Drop for OpfsSlabLock {
     fn drop(&mut self) {
-        self.pool.locks.lock().expect("pool locks").remove(&self.key);
+        self.pool
+            .locks
+            .lock()
+            .expect("pool locks")
+            .remove(&self.key);
     }
 }
 
@@ -449,7 +453,10 @@ impl Io for OpfsSlabIo {
     fn link(&self, existing: &RawPath, new: &RawPath) -> io::Result<()> {
         let mut st = self.pool.state.lock().expect("pool state lock");
         if st.paths.contains_key(new.as_bytes()) {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "target exists"));
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "target exists",
+            ));
         }
         if !st.parent_exists(new) {
             return Err(io::Error::new(io::ErrorKind::NotFound, "missing parent"));
