@@ -6,7 +6,9 @@ rust-version.workspace = true
 description = "Crash-safe storage for document projects: atomic multi-file commits, content-addressed blobs and append-only logs."
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 publish.workspace = true
+readme = "../../README.md"
 keywords = ["storage", "crash-safety", "fsync", "autosave", "journal"]
 categories = ["filesystem", "data-structures"]
 
