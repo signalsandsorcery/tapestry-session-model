@@ -88,14 +88,21 @@ impl SlabFsState {
         }
     }
 
-    fn parent_exists(&self, p: &RawPath) -> bool {
-        match p.parent() {
-            None => true,
-            Some(parent) => self
-                .paths
-                .get(parent.as_bytes())
-                .and_then(|id| self.inodes.get(id))
-                .is_some_and(|ino| ino.is_dir),
+    /// Whether `p` may be a new name: its parent is an existing folder.
+    fn check_parent(&self, p: &RawPath) -> io::Result<()> {
+        let parent = p.parent().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the project folder has no parent",
+            )
+        })?;
+        match self.paths.get(parent.as_bytes()) {
+            None => Err(io::Error::new(io::ErrorKind::NotFound, "missing parent")),
+            Some(id) if !self.inodes[id].is_dir => Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "parent is not a folder",
+            )),
+            Some(_) => Ok(()),
         }
     }
 }
@@ -363,11 +370,9 @@ impl Io for OpfsSlabIo {
 
     fn create_new(&self, p: &RawPath) -> io::Result<Self::File> {
         let mut st = self.pool.state.lock().expect("pool state lock");
+        st.check_parent(p)?;
         if st.paths.contains_key(p.as_bytes()) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "exists"));
-        }
-        if !st.parent_exists(p) {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "missing parent"));
         }
         let id = st.next_inode;
         st.next_inode += 1;
@@ -406,11 +411,9 @@ impl Io for OpfsSlabIo {
 
     fn create_dir(&self, p: &RawPath) -> io::Result<()> {
         let mut st = self.pool.state.lock().expect("pool state lock");
+        st.check_parent(p)?;
         if st.paths.contains_key(p.as_bytes()) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "dir exists"));
-        }
-        if !st.parent_exists(p) {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "missing parent"));
         }
         let id = st.next_inode;
         st.next_inode += 1;
@@ -431,14 +434,30 @@ impl Io for OpfsSlabIo {
 
     fn rename(&self, from: &RawPath, to: &RawPath) -> io::Result<()> {
         let mut st = self.pool.state.lock().expect("pool state lock");
+        st.check_parent(from)?;
         let Some(&from_id) = st.paths.get(from.as_bytes()) else {
             return Err(io::Error::new(io::ErrorKind::NotFound, "missing source"));
         };
-        if !st.parent_exists(to) {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "missing parent"));
+        // Files only, as in the store's simulator: the paths below a folder would stay behind.
+        if st.inodes[&from_id].is_dir {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "folders are not renamed",
+            ));
+        }
+        st.check_parent(to)?;
+        match st.paths.get(to.as_bytes()) {
+            // Two names of one file, or the same name twice: nothing to do, and nothing to lose.
+            Some(&id) if id == from_id => return Ok(()),
+            Some(id) if st.inodes[id].is_dir => {
+                return Err(io::Error::new(
+                    io::ErrorKind::IsADirectory,
+                    "rename target is a folder",
+                ));
+            }
+            _ => {}
         }
         if let Some(old_id) = st.paths.insert(to.as_bytes().to_vec(), from_id)
-            && old_id != from_id
             && let Some(ino) = st.inodes.get_mut(&old_id)
         {
             ino.nlink = ino.nlink.saturating_sub(1);
@@ -452,15 +471,7 @@ impl Io for OpfsSlabIo {
 
     fn link(&self, existing: &RawPath, new: &RawPath) -> io::Result<()> {
         let mut st = self.pool.state.lock().expect("pool state lock");
-        if st.paths.contains_key(new.as_bytes()) {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "target exists",
-            ));
-        }
-        if !st.parent_exists(new) {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "missing parent"));
-        }
+        st.check_parent(existing)?;
         let Some(&id) = st.paths.get(existing.as_bytes()) else {
             return Err(io::Error::new(io::ErrorKind::NotFound, "missing source"));
         };
@@ -470,6 +481,13 @@ impl Io for OpfsSlabIo {
                 "cannot hard-link directory",
             ));
         }
+        st.check_parent(new)?;
+        if st.paths.contains_key(new.as_bytes()) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "target exists",
+            ));
+        }
         st.inodes.get_mut(&id).expect("inode").nlink += 1;
         st.paths.insert(new.as_bytes().to_vec(), id);
         Ok(())
@@ -477,6 +495,7 @@ impl Io for OpfsSlabIo {
 
     fn remove_file(&self, p: &RawPath) -> io::Result<()> {
         let mut st = self.pool.state.lock().expect("pool state lock");
+        st.check_parent(p)?;
         let Some(&id) = st.paths.get(p.as_bytes()) else {
             return Err(io::Error::new(io::ErrorKind::NotFound, "missing file"));
         };
@@ -495,6 +514,7 @@ impl Io for OpfsSlabIo {
 
     fn remove_dir(&self, p: &RawPath) -> io::Result<()> {
         let mut st = self.pool.state.lock().expect("pool state lock");
+        st.check_parent(p)?;
         let Some(&id) = st.paths.get(p.as_bytes()) else {
             return Err(io::Error::new(io::ErrorKind::NotFound, "missing dir"));
         };
@@ -553,6 +573,7 @@ impl Io for OpfsSlabIo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tapestry_store::sim::SimIo;
     use tapestry_store::{AppInfo, Commit, FilePath, OpenError, OpenOptions, Store};
 
     fn rw() -> OpenOptions {
@@ -626,5 +647,95 @@ mod tests {
         assert_ne!(s.manifest().generation(), seen_gen);
         assert_eq!(s.read_file(&fp("session.json")).unwrap(), b"{\"rev\":2}");
         s.close().unwrap();
+    }
+
+    /// Every file and folder below the root, with each file's bytes.
+    fn tree<I: Io>(io: &I) -> BTreeMap<Vec<u8>, Option<Vec<u8>>> {
+        let mut out = BTreeMap::new();
+        let mut todo = vec![RawPath::root()];
+        while let Some(dir) = todo.pop() {
+            for e in io.list(&dir).expect("a folder") {
+                let name = std::str::from_utf8(e.name.as_bytes()).expect("a plain name");
+                let p = dir.join(name);
+                let bytes = if e.meta.is_dir {
+                    todo.push(p.clone());
+                    None
+                } else {
+                    let bytes = io.open_read(&p).expect("a file").read_all();
+                    Some(bytes.expect("its bytes"))
+                };
+                out.insert(p.as_bytes().to_vec(), bytes);
+            }
+        }
+        out
+    }
+
+    /// One step on `io`: what it does, and to which names, comes from `op`, `a` and `b`.
+    fn step<I: Io>(
+        io: &I,
+        op: u64,
+        a: &RawPath,
+        b: &RawPath,
+        byte: u8,
+    ) -> Result<(), io::ErrorKind> {
+        match op {
+            0 => io.create_new(a).map(drop),
+            1 => io.create_dir(a),
+            2 => io.rename(a, b),
+            3 => io.link(a, b),
+            4 => io.remove_file(a),
+            5 => io.remove_dir(a),
+            6 => io
+                .open_write(a)
+                .and_then(|mut f| f.write_all_at(u64::from(byte % 5), &[byte; 3])),
+            _ => io
+                .open_write(a)
+                .and_then(|mut f| f.set_len(u64::from(byte % 7))),
+        }
+        .map_err(|e| e.kind())
+    }
+
+    /// The store is proven on its simulator, so this backend must answer as the simulator does.
+    #[test]
+    fn it_answers_every_file_operation_as_the_stores_simulator_does() {
+        let names: Vec<RawPath> = ["a", "b", "c", "d", "d/a", "d/b", "d/e", "d/e/a", "ab"]
+            .map(RawPath::from)
+            .to_vec();
+        let mut done = BTreeMap::<(u64, bool), u32>::new();
+        for seed in 1..=200u64 {
+            let (ours, sim) = (OpfsSlabPool::new().io(), SimIo::default());
+            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut log = Vec::new();
+            for _ in 0..60 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                let pick = |shift: u32| &names[(x >> shift) as usize % names.len()];
+                let (op, a, b, byte) = ((x >> 8) % 8, pick(16), pick(32), (x >> 48) as u8);
+                log.push(format!("{op} {a:?} {b:?} {byte}"));
+                let (got, want) = (step(&ours, op, a, b, byte), step(&sim, op, a, b, byte));
+                assert_eq!(got, want, "seed {seed}: {log:#?}");
+                assert_eq!(tree(&ours), tree(&sim), "seed {seed}: {log:#?}");
+                *done.entry((op, got.is_ok())).or_default() += 1;
+            }
+        }
+        // Each operation both worked and was refused, often enough to mean something.
+        assert_eq!(done.len(), 16, "{done:?}");
+        assert!(done.values().all(|&n| n >= 20), "{done:?}");
+    }
+
+    #[test]
+    fn a_file_renamed_onto_itself_or_its_other_name_keeps_its_bytes() {
+        let io = OpfsSlabPool::new().io();
+        let (a, b) = (RawPath::from("a"), RawPath::from("b"));
+        let mut f = io.create_new(&a).expect("created");
+        f.write_all_at(0, b"song").expect("written");
+        io.rename(&a, &a).expect("nothing to do");
+        io.link(&a, &b).expect("linked");
+        io.rename(&a, &b).expect("nothing to do");
+        for p in [&a, &b] {
+            let bytes = io.open_read(p).expect("still there").read_all();
+            assert_eq!(bytes.expect("its bytes"), b"song");
+        }
     }
 }
