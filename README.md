@@ -2,7 +2,7 @@
 
 # Tapestry
 
-**The multi-track session model: tracks, clips, lanes and scenes, edits with undo, a crash-safe project store.**
+**A crash-safe project store today. A multi-track session model with undo is planned.**
 
 Tapestry is the component that holds what a project is and how it changes. It is part of
 [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of the open-source audio
@@ -20,9 +20,9 @@ ecosystem. [Studio](https://github.com/signalsandsorcery/studio) is the desktop 
 
 Every DAW has a document: tracks in folders, clips on a timeline, automation, a tempo map, plugin chains, maybe a
 grid of launchable clips. Every DAW also needs undo that never lies, and a project folder that survives a crash in the
-middle of a save. Tapestry is those three things as one generic model.
+middle of a save. Tapestry is meant to be those three things as one generic model.
 
-### The model
+### The model (planned)
 
 - **Tracks and folders**, with ordering, folder submixes and sends.
 - **Clips**, MIDI and audio, of one clip type used both on a timeline lane and in a launcher slot.
@@ -40,10 +40,10 @@ middle of a save. Tapestry is those three things as one generic model.
 The goal is that one model can describe a linear, timeline-first DAW, a session and arrangement DAW with a clip
 launcher, and new shapes nobody has built yet.
 
-### Edits with inverses
+### Edits with inverses (planned)
 
-Every change is an **intent**: a typed edit that applies to the document and returns the new document and its
-inverse. Intents are written to an append-only log. That gives you linear undo and redo, replay of a whole session
+Every change will be an **intent**: a typed edit that applies to the document and returns the new document and its
+inverse. Intents will go to an append-only log. That will give you linear undo and redo, replay of a whole session
 from the log, and an inverse self-check (apply, invert, compare) that tests run over every intent. Applications can
 register their own intents beside the built-in ones, and get undo and replay for free.
 
@@ -79,25 +79,59 @@ cargo add tapestry-store --git https://github.com/signalsandsorcery/tapestry-ses
 one sample. Features: `real-io` (the default: the real file system on macOS, Linux and Windows) and `serde` (JSON
 helpers). The web and mobile build the simulator and the pure logic without `real-io`.
 
-## How it will be used
+## How the store is used
+
+This is the [`autosave`](crates/tapestry-store/examples/autosave.rs) example.
 
 ```rust
-// Illustrative sketch: planned, not final.
-use tapestry::{Project, Store, intents::*};
+//! An autosave loop: a session file, an edit log and one sample.
+//!
+//! `cargo run --example autosave -- <folder>`. The folder must be on an
+//! allowed local volume: not tmpfs, a network share or a sync folder.
+use std::path::Path;
 
-let mut store = Store::create("MySong.project", StoreSpec::default())?;
-let mut doc = store.open_document()?;
+use tapestry_store::{
+    AppInfo, BlobExt, BlobStore, DEFAULT_HORIZON, FilePath, LogName, OpenError, OpenOptions, Store,
+};
 
-let drums = doc.apply(TrackInsert::audio("Drums"))?;
-let clip = doc.apply(ClipPlace::new(drums, media_ref, Bars(1)..Bars(9)))?;
-doc.apply(AutomationAdd::volume(drums).point(Bars(8), -12.0))?;
-
-doc.undo()?;                       // the automation point is gone
-doc.redo()?;                       // and back
-store.commit(&doc)?;               // crash-safe save
-
-// An application's own intent, with undo and replay for free:
-doc.registry_mut().register::<MyApp::SetMood>();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "autosave-project".to_owned());
+    let opts = OpenOptions::read_write(AppInfo::new("autosave-example", "0.1.0"));
+    let mut store = match Store::open_at(Path::new(&dir), opts.clone()) {
+        Ok((store, report)) => {
+            println!("opened: {report:?}");
+            store
+        }
+        Err(OpenError::NotAProject) => Store::create_at(Path::new(&dir), opts)?,
+        Err(e) => return Err(e.into()),
+    };
+    let log = LogName::new("logs/edits.log")?;
+    if store.manifest().log(&log).is_none() {
+        let mut c = store.begin();
+        c.create_log(log.clone());
+        store.commit(c)?;
+    }
+    for record in store.uncommitted(&log)? {
+        println!("replay record {}", record.seq); // re-apply it to the model
+    }
+    let sample = store.put_blob(&BlobStore::new("audio")?, &BlobExt::new("wav")?, b"RIFF")?;
+    for tick in 0..3 {
+        let seq = store.append(&log, format!("{{\"tick\":{tick}}}").as_bytes())?;
+        let mut c = store.begin();
+        c.write_file(
+            FilePath::new("session.json")?,
+            format!("{{\"tick\": {tick}}}\n").into_bytes(),
+        )
+        .commit_log(log.clone(), seq)
+        .add_blob(sample.clone())
+        .apply_horizon(&store, DEFAULT_HORIZON);
+        println!("autosave {tick}: {:?}", store.commit(c)?);
+    }
+    store.close()?;
+    Ok(())
+}
 ```
 
 ## Design principles
@@ -150,15 +184,15 @@ replaced by another crate or by your own code.
 | [Runecraft](https://signalsandsorcery.com/components/runecraft-audio-core/) | [runecraft-audio-core](https://github.com/signalsandsorcery/runecraft-audio-core) | Shared contracts, realtime safety, process isolation and realtime-safe logging: the floor every other component stands on |
 | [Orrery](https://signalsandsorcery.com/components/orrery-musical-time/) | [orrery-musical-time](https://github.com/signalsandsorcery/orrery-musical-time) | Tempo and meter, transports, bar, beat and sample maths, timed MIDI |
 | [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/) | [summoner-plugin-host](https://github.com/signalsandsorcery/summoner-plugin-host) | Out-of-process VST3 and Audio Unit plugin hosting with crash isolation |
-| [Aethergate](https://signalsandsorcery.com/components/aethergate-audio-platform/) | [aethergate-audio-platform](https://github.com/signalsandsorcery/aethergate-audio-platform) | Audio devices (cpal, CoreAudio, a fake device for tests) and shared-memory meters |
-| [Leyline](https://signalsandsorcery.com/components/leyline-audio-graph/) | [leyline-audio-graph](https://github.com/signalsandsorcery/leyline-audio-graph) | A realtime audio graph with delay compensation, and a compiler from an edit model to a graph |
-| [Cantrips](https://signalsandsorcery.com/components/cantrips-audio-dsp/) | [cantrips-audio-dsp](https://github.com/signalsandsorcery/cantrips-audio-dsp) | Built-in mixer DSP: sampler, fader, pan, meters, compressor |
+| [Aethergate](https://signalsandsorcery.com/components/aethergate-audio-platform/) | [aethergate-audio-platform](https://github.com/signalsandsorcery/aethergate-audio-platform) | Audio devices: CoreAudio, cpal, WASAPI and simulated devices (shared-memory meters planned) |
+| [Leyline](https://signalsandsorcery.com/components/leyline-audio-graph/) | [leyline-audio-graph](https://github.com/signalsandsorcery/leyline-audio-graph) | A realtime audio graph with delay compensation and frame-timed events |
+| [Cantrips](https://signalsandsorcery.com/components/cantrips-audio-dsp/) | [cantrips-audio-dsp](https://github.com/signalsandsorcery/cantrips-audio-dsp) | Mixer DSP: sampler, gain, pan, meters, compressor, limiter |
 | [Scriptorium](https://signalsandsorcery.com/components/scriptorium-audio-media/) | [scriptorium-audio-media](https://github.com/signalsandsorcery/scriptorium-audio-media) | Decode and encode, a sample store, streaming voices, crash-safe recording |
-| [Tapestry](https://signalsandsorcery.com/components/tapestry-session-model/) | [tapestry-session-model](https://github.com/signalsandsorcery/tapestry-session-model) | Tracks, clips, lanes and scenes; edits with undo; a crash-safe project store |
+| [Tapestry](https://signalsandsorcery.com/components/tapestry-session-model/) | [tapestry-session-model](https://github.com/signalsandsorcery/tapestry-session-model) | A crash-safe project store (tracks, clips, scenes and undo planned) |
 | [Procession](https://signalsandsorcery.com/components/procession-timeline-engine/) | [procession-timeline-engine](https://github.com/signalsandsorcery/procession-timeline-engine) | What plays in each block: regions, notes, automation, launches |
 | [Grimoire](https://signalsandsorcery.com/components/grimoire-daw-engine/) | [grimoire-daw-engine](https://github.com/signalsandsorcery/grimoire-daw-engine) | The assembled engine and its headless JSON-RPC protocol |
-| [Familiar](https://signalsandsorcery.com/components/familiar-plugin-sdk/) | [familiar-plugin-sdk](https://github.com/signalsandsorcery/familiar-plugin-sdk) | An SDK for plugins and panels that extend a Signals & Sorcery engine |
-| [Glyphwork](https://signalsandsorcery.com/components/glyphwork-audio-ui/) | [glyphwork-audio-ui](https://github.com/signalsandsorcery/glyphwork-audio-ui) | Audio UI widgets: meters, knobs, faders, waveforms |
+| [Familiar](https://signalsandsorcery.com/components/familiar-plugin-sdk/) | [familiar-plugin-sdk](https://github.com/signalsandsorcery/familiar-plugin-sdk) | Early extension SDK: a processor ABI and panel permission checks (panel API planned) |
+| [Glyphwork](https://signalsandsorcery.com/components/glyphwork-audio-ui/) | [glyphwork-audio-ui](https://github.com/signalsandsorcery/glyphwork-audio-ui) | Audio UI helpers in TypeScript (widgets planned) |
 
 The interactive side has its own repositories.
 [Wayfinder](https://github.com/signalsandsorcery/wayfinder-interactive-music) chooses and times the change from one
