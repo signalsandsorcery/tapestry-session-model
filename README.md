@@ -146,8 +146,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **No global state.** A project is a value. Many can be open at once.
 - **Headless.** The model is plain data and functions; it needs no window and no audio.
 - **Platforms.** Desktop file I/O targets macOS, Windows and Linux. [Tapestry OPFS](crates/tapestry-opfs) models
-  browser Worker storage. CI cross-builds the libraries for WebAssembly, Android and iOS. Browser project editing
-  is planned.
+  browser Worker storage. [Tapestry plugin state](crates/tapestry-plugin-state) removes host framing (a `.fxp`
+  chunk header, a `VC2!` wrapper, an Audio Unit `ClassInfo` plist) from saved plugin state, so desktop and web builds
+  open the same bytes: a desktop host passes what it saved to `normalize_host_state`. CI cross-builds the libraries
+  for WebAssembly, Android and iOS. Browser project editing is planned.
 
 ## How it fits
 

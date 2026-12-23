@@ -199,6 +199,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tapestry-plugin-state"
+version = "0.1.0"
+
+[[package]]
 name = "tapestry-store"
 version = "0.1.0"
 dependencies = [
