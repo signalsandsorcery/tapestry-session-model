@@ -15,6 +15,11 @@
 //!   layout; no plugin code is used.
 //! - [`PayloadKind::Opaque`]: anything else.
 //!
+//! A desktop host's saved state comes in its plugin format's container. [`normalize_host_state`] takes it as the
+//! host stored it ([`HostContainer`]): a VST3 component chunk is normalized as above; an Audio Unit `ClassInfo`
+//! property list (binary, `bplist00`) gives up the plugin's own data under `jucePluginState` (or another key
+//! through [`plist_data`]) first.
+//!
 //! Normalizing never fails and never allocates: it returns a slice of the input.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -41,7 +46,22 @@ pub enum Framing {
         /// Bytes before the payload.
         preamble: usize,
     },
+    /// An Audio Unit `ClassInfo` property list; the payload was its plugin-data entry (itself unwrapped if it was a
+    /// `VC2!` wrapper).
+    AuPlist,
 }
+
+/// How a desktop host stored a plugin's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostContainer {
+    /// Bytes as the plugin gave them (a VST3 component chunk, a CLAP state stream, a `.fxp` file).
+    Raw,
+    /// An Audio Unit `ClassInfo` dictionary as a binary property list (`bplist00`).
+    AuPlist,
+}
+
+/// The `ClassInfo` key under which JUCE-based Audio Units (Surge XT among them) keep their own state.
+pub const JUCE_PLUGIN_STATE_KEY: &str = "jucePluginState";
 
 /// What the payload starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +143,122 @@ pub fn normalize(bytes: &[u8]) -> Normalized<'_> {
         kind,
         payload,
     }
+}
+
+/// The plugin's own state inside a desktop host's saved bytes. For [`HostContainer::AuPlist`], the
+/// `jucePluginState` data is taken out of the property list and normalized; a property list without it (or not a
+/// binary one) is returned whole and [`PayloadKind::Opaque`], so nothing is lost.
+pub fn normalize_host_state(container: HostContainer, bytes: &[u8]) -> Normalized<'_> {
+    match container {
+        HostContainer::Raw => normalize(bytes),
+        HostContainer::AuPlist => match plist_data(bytes, JUCE_PLUGIN_STATE_KEY) {
+            Some(inner) => {
+                let n = normalize(inner);
+                Normalized {
+                    framing: Framing::AuPlist,
+                    ..n
+                }
+            }
+            None => Normalized {
+                framing: Framing::None,
+                kind: PayloadKind::Opaque,
+                payload: bytes,
+            },
+        },
+    }
+}
+
+/// A binary property list (`bplist00`) being read; every read is bounds-checked.
+struct Bplist<'a> {
+    b: &'a [u8],
+    offset_size: usize,
+    ref_size: usize,
+    objects: usize,
+    table: usize,
+}
+
+fn be_uint(bytes: &[u8], at: usize, size: usize) -> Option<usize> {
+    if size == 0 || size > 8 {
+        return None;
+    }
+    let field = bytes.get(at..at.checked_add(size)?)?;
+    let v = field.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b));
+    usize::try_from(v).ok()
+}
+
+impl<'a> Bplist<'a> {
+    fn parse(b: &'a [u8]) -> Option<(Self, usize)> {
+        if b.len() < 8 + 32 || &b[0..8] != b"bplist00" {
+            return None;
+        }
+        let t = b.len() - 32;
+        let p = Bplist {
+            b,
+            offset_size: usize::from(b[t + 6]),
+            ref_size: usize::from(b[t + 7]),
+            objects: be_uint(b, t + 8, 8)?,
+            table: be_uint(b, t + 24, 8)?,
+        };
+        let top = be_uint(b, t + 16, 8)?;
+        Some((p, top))
+    }
+
+    fn offset(&self, obj: usize) -> Option<usize> {
+        if obj >= self.objects {
+            return None;
+        }
+        let at = self.table.checked_add(obj.checked_mul(self.offset_size)?)?;
+        be_uint(self.b, at, self.offset_size)
+    }
+
+    /// The object's marker and, for sized types, its count and where its contents start.
+    fn header(&self, obj: usize) -> Option<(u8, usize, usize)> {
+        let at = self.offset(obj)?;
+        let marker = *self.b.get(at)?;
+        let info = usize::from(marker & 0x0f);
+        if info != 0x0f {
+            return Some((marker >> 4, info, at + 1));
+        }
+        // The count follows as an integer object: 0x1n, then 2^n big-endian bytes.
+        let int = *self.b.get(at + 1)?;
+        if int >> 4 != 0x1 {
+            return None;
+        }
+        let size = 1usize << (int & 0x0f);
+        Some((marker >> 4, be_uint(self.b, at + 2, size)?, at + 2 + size))
+    }
+
+    fn bytes_of(&self, obj: usize, kind: u8) -> Option<&'a [u8]> {
+        let (k, len, start) = self.header(obj)?;
+        if k != kind {
+            return None;
+        }
+        self.b.get(start..start.checked_add(len)?)
+    }
+
+    fn obj_ref(&self, at: usize) -> Option<usize> {
+        be_uint(self.b, at, self.ref_size)
+    }
+}
+
+/// The data stored under `key` in the top-level dictionary of a binary property list, if it has one.
+pub fn plist_data<'a>(plist: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    const DATA: u8 = 0x4;
+    const ASCII: u8 = 0x5;
+    const DICT: u8 = 0xd;
+    let (p, top) = Bplist::parse(plist)?;
+    let (kind, count, start) = p.header(top)?;
+    if kind != DICT {
+        return None;
+    }
+    let values = start.checked_add(count.checked_mul(p.ref_size)?)?;
+    for i in 0..count {
+        let k = p.obj_ref(start + i * p.ref_size)?;
+        if p.bytes_of(k, ASCII) == Some(key.as_bytes()) {
+            return p.bytes_of(p.obj_ref(values + i * p.ref_size)?, DATA);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -264,6 +400,116 @@ mod tests {
         let mut no_xml = s;
         no_xml[4..8].copy_from_slice(&0u32.to_le_bytes());
         assert_eq!(sub3_len(&no_xml), None);
+    }
+
+    /// A binary property list holding one dictionary of `entries` (a key, then a string or data value).
+    fn bplist(entries: &[(&str, Result<&str, &[u8]>)]) -> Vec<u8> {
+        fn sized(out: &mut Vec<u8>, kind: u8, len: usize) {
+            if len < 15 {
+                out.push(kind << 4 | len as u8);
+            } else {
+                out.push(kind << 4 | 0x0f);
+                out.push(0x12); // a 4-byte integer
+                out.extend((len as u32).to_be_bytes());
+            }
+        }
+        let mut out = Vec::from(*b"bplist00");
+        let mut offsets = Vec::new();
+        let n = entries.len();
+        // Object 0: the dictionary; keys are objects 1..=n, values n+1..=2n.
+        offsets.push(out.len());
+        sized(&mut out, 0xd, n);
+        for i in 0..2 * n {
+            out.push((i + 1) as u8);
+        }
+        for (k, _) in entries {
+            offsets.push(out.len());
+            sized(&mut out, 0x5, k.len());
+            out.extend(k.as_bytes());
+        }
+        for (_, v) in entries {
+            offsets.push(out.len());
+            match v {
+                Ok(s) => {
+                    sized(&mut out, 0x5, s.len());
+                    out.extend(s.as_bytes());
+                }
+                Err(d) => {
+                    sized(&mut out, 0x4, d.len());
+                    out.extend(*d);
+                }
+            }
+        }
+        let table = out.len();
+        for o in &offsets {
+            out.extend((*o as u32).to_be_bytes());
+        }
+        out.extend([0u8; 6]);
+        out.extend([4u8, 1u8]);
+        out.extend((offsets.len() as u64).to_be_bytes());
+        out.extend(0u64.to_be_bytes());
+        out.extend((table as u64).to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn an_audio_unit_class_info_gives_the_same_payload_as_the_preset() {
+        let s = sub3(b"<patch revision='1'/>", [0, 0, 20, 0, 0, 0]);
+        let wrapped = vc2(&s, b"<JUCEPrivateData/>");
+        let plist = bplist(&[
+            ("manufacturer", Ok("VmbA")),
+            ("name", Ok("Untitled")),
+            (JUCE_PLUGIN_STATE_KEY, Err(&wrapped)),
+        ]);
+        let n = normalize_host_state(HostContainer::AuPlist, &plist);
+        assert_eq!(
+            n,
+            Normalized {
+                framing: Framing::AuPlist,
+                kind: PayloadKind::Sub3,
+                payload: &s
+            }
+        );
+        assert_eq!(
+            n.payload,
+            normalize(&fxp(&s)).payload,
+            "desktop AU state and the .fxp agree"
+        );
+        assert_eq!(plist_data(&plist, "name"), None, "a string is not data");
+        assert_eq!(
+            normalize_host_state(HostContainer::Raw, &wrapped).payload,
+            &s[..]
+        );
+    }
+
+    #[test]
+    fn a_property_list_without_plugin_data_or_that_is_damaged_is_kept_whole() {
+        let plist = bplist(&[("name", Ok("Untitled"))]);
+        let n = normalize_host_state(HostContainer::AuPlist, &plist);
+        assert_eq!(
+            (n.framing, n.kind, n.payload),
+            (Framing::None, PayloadKind::Opaque, &plist[..])
+        );
+        let xml = b"<?xml version=\"1.0\"?><plist><dict/></plist>";
+        assert_eq!(
+            normalize_host_state(HostContainer::AuPlist, xml).payload,
+            &xml[..]
+        );
+        // Every truncation of a good list either finds nothing or stays in bounds.
+        let good = bplist(&[(JUCE_PLUGIN_STATE_KEY, Err(b"0123456789abcdefXYZ"))]);
+        assert_eq!(
+            plist_data(&good, JUCE_PLUGIN_STATE_KEY),
+            Some(&b"0123456789abcdefXYZ"[..])
+        );
+        for cut in 0..good.len() {
+            let _ = plist_data(&good[..cut], JUCE_PLUGIN_STATE_KEY);
+        }
+        // Damaged trailers and offsets.
+        for i in 8..good.len() {
+            let mut bad = good.clone();
+            bad[i] ^= 0xff;
+            let _ = normalize_host_state(HostContainer::AuPlist, &bad);
+        }
     }
 
     /// With `TAPESTRY_FXP_DIR` set to a directory of `.fxp` presets: each one's whole chunk is the payload,
