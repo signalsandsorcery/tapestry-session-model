@@ -75,6 +75,9 @@ folder.
 cargo add tapestry-store --git https://github.com/signalsandsorcery/tapestry-session-model
 ```
 
+Releases are on [crates.io](https://crates.io/crates/tapestry-store): `cargo add tapestry-store`. This page describes the main branch, which can be ahead of the
+published version.
+
 `cargo run -p tapestry-store --example autosave -- <folder>` runs an autosave loop with a session file, an edit log and
 one sample. Features: `real-io` (the default: the real file system on macOS, Linux and Windows) and `serde` (JSON
 helpers). The web and mobile build the simulator and the pure logic without `real-io`.
@@ -154,13 +157,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## How it fits
 
 Tapestry is in the "musical structure" row of Signals & Sorcery, beside
-[Procession](https://github.com/signalsandsorcery/procession-timeline-engine). It depends on
-[Orrery](https://github.com/signalsandsorcery/orrery-musical-time) for time types and
-[Runecraft](https://github.com/signalsandsorcery/runecraft-audio-core) for its floor. It produces the mixer description that
-[Leyline](https://github.com/signalsandsorcery/leyline-audio-graph)'s compiler turns into a graph, and refers to media in
+[Procession](https://github.com/signalsandsorcery/procession-timeline-engine). Today it depends on no other component, and
+[Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) uses the store in its browser prototype.
+
+The rest is planned. The model will use [Orrery](https://github.com/signalsandsorcery/orrery-musical-time)'s time types. It will produce the mixer description that
+[Leyline](https://github.com/signalsandsorcery/leyline-audio-graph)'s planned compiler turns into a graph, and refer to media in
 [Scriptorium](https://github.com/signalsandsorcery/scriptorium-audio-media) by content. Above it,
-[Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) turns a project into a playback description for Procession
-and exposes intents through its protocol.
+Grimoire will turn a project into a playback description for Procession and expose intents through its protocol.
 
 What Tapestry deliberately doesn't do:
 
