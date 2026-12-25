@@ -139,7 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Design principles
 
-- **One source of truth.** Every change goes through an intent, so the log, undo and replay always agree with the
+- **One source of truth.** Every change will go through an intent, so that the log, undo and replay always agree with the
   document.
 - **Crash safety is tested.** The store runs against a crash simulator that interrupts writes at every step.
 - **Versioned formats.** The document, the store layout and the log all carry versions, are documented, and refuse
@@ -168,7 +168,7 @@ Grimoire will turn a project into a playback description for Procession and expo
 What Tapestry deliberately doesn't do:
 
 - **No playback.** It describes; Procession and Leyline play.
-- **No user interface.** Editors emit intents; Tapestry applies them.
+- **No user interface.** Editors will emit intents, and Tapestry will apply them.
 - **No collaborative merging.** It is a linear log, not a CRDT. Real-time collaboration is a different problem.
 - **No interchange yet.** Import and export of an open DAW project format is a later addition.
 
