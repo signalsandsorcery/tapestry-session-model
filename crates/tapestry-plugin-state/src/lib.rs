@@ -261,6 +261,11 @@ pub fn plist_data<'a>(plist: &'a [u8], key: &str) -> Option<&'a [u8]> {
     None
 }
 
+/// The README's example is a test.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
 #[cfg(test)]
 mod tests {
     extern crate alloc;

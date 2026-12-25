@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Portable plugin state: unwraps host framing (VST2 .fxp chunks, small wrapper preambles, Audio Unit ClassInfo plists) so a project stores the plugin's own state bytes, loadable by desktop and web builds alike."
 license.workspace = true
+readme = "README.md"
 repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
