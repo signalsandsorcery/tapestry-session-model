@@ -9,7 +9,7 @@ Tapestry is the component that holds what a project is and how it changes. It is
 components its apps are built from. It works on its own in your application.
 
 **Status: [Project store ready](https://signalsandsorcery.com/components/#what-the-status-means).** The crash-safe project store, [`tapestry-store`](crates/tapestry-store), is tested automatically on macOS, Windows
-and Linux with simulated crashes. Next: the session model and its edits.
+and Linux with simulated crashes. Note: `tapestry-store` is purely a crash-safe project folder store (DAW session/track/undo schemas live in the host application), and `tapestry-opfs` is currently an **in-memory pooled-slab simulator** (state does not survive browser tab reloads until `FileSystemSyncAccessHandle` worker bindings are wired). Next: the session model and its edits.
 
 **Documentation:** [signalsandsorcery.com/components/tapestry-session-model](https://signalsandsorcery.com/components/tapestry-session-model/) · [all components](https://signalsandsorcery.com/components/) · [for agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 

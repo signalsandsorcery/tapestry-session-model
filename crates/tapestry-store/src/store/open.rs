@@ -60,8 +60,10 @@ fn exists<I: Io>(io: &I, p: &str) -> io::Result<bool> {
 fn probe_folder<I: Io>(io: &I, opts: &OpenOptions) -> Result<(), OpenError> {
     let volume = io.volume()?;
     check_volume(&volume, &opts.volume_policy)?;
-    let markers = io.sync_markers(&opts.extra_sync_markers)?;
-    check_sync(&markers)?;
+    if !opts.volume_policy.allow_sync_folders {
+        let markers = io.sync_markers(&opts.extra_sync_markers)?;
+        check_sync(&markers)?;
+    }
     Ok(())
 }
 

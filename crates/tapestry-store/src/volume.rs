@@ -8,6 +8,12 @@
 //! | macOS | `apfs`; `hfs` when journaled | Local only. |
 //! | Linux | `ext4`, `xfs`, `btrfs`; `zfs` with `VolumePolicy::allow_zfs` | Refused when mounted `nobarrier` or `barrier=0`. |
 //! | Windows | `ntfs`; `refs` when it supports hard links | Local only. NTFS on removable drives is allowed, because Windows disables write caching on them by default. |
+//! | Virtual | `opfs-sahpool` with `VolumePolicy::allow_opfs_slab` | For `tapestry-opfs` pooled-slab backends. |
+//!
+//! Explicit opt-in overrides on [`VolumePolicy`]:
+//! - `allow_opfs_slab` accepts virtual `"opfs-sahpool"` slab volumes.
+//! - `allow_unverified_fs` accepts other local file systems that still report hard links and enabled drive-cache flushes.
+//! - `allow_sync_folders` allows live projects inside detected cloud-sync folders.
 //!
 //! Everything else is refused, including:
 //! - network file systems (NFS, SMB, AFP, WebDAV);
@@ -43,6 +49,9 @@ fn volume_problem(v: &VolumeInfo, policy: &VolumePolicy) -> Option<&'static str>
         "hfs" => Some("HFS+ without journaling"),
         "zfs" if policy.allow_zfs => None,
         "zfs" => Some("ZFS is allowed only with VolumePolicy::allow_zfs"),
+        "opfs-sahpool" if policy.allow_opfs_slab => None,
+        "opfs-sahpool" => Some("OPFS slab volumes require VolumePolicy::allow_opfs_slab"),
+        _ if policy.allow_unverified_fs => None,
         _ => Some("file system is not on the allowlist"),
     }
 }
@@ -200,6 +209,31 @@ mod tests {
         assert!(check_identity(a, a, Some(b)).is_err());
         assert!(check_identity(a, a, None).is_err());
         assert!(check_identity(a, b, Some(a)).is_err());
+    }
+
+    #[test]
+    fn volume_policy_opt_ins() {
+        let default_policy = VolumePolicy::default();
+        assert!(check_volume(&VolumeInfo::local("opfs-sahpool"), &default_policy).is_err());
+        let opfs_policy = VolumePolicy {
+            allow_opfs_slab: true,
+            ..VolumePolicy::default()
+        };
+        assert!(check_volume(&VolumeInfo::local("opfs-sahpool"), &opfs_policy).is_ok());
+
+        assert!(check_volume(&VolumeInfo::local("exfat"), &default_policy).is_err());
+        let unverified = VolumePolicy {
+            allow_unverified_fs: true,
+            ..VolumePolicy::default()
+        };
+        assert!(check_volume(&VolumeInfo::local("exfat"), &unverified).is_ok());
+        assert!(check_volume(&VolumeInfo::local("customfs"), &unverified).is_ok());
+        // Still refuses volumes without hard links or remote volumes.
+        let no_links = VolumeInfo {
+            hard_links: false,
+            ..VolumeInfo::local("exfat")
+        };
+        assert!(check_volume(&no_links, &unverified).is_err());
     }
 
     #[test]

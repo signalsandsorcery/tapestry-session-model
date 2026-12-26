@@ -1,8 +1,9 @@
-//! `tapestry-opfs`: Worker OPFS pooled-slab [`tapestry_store::io::Io`] backend.
+//! `tapestry-opfs`: In-memory simulator of a Worker OPFS pooled-slab [`tapestry_store::io::Io`] backend.
 //!
-//! Models the browser `opfs-sahpool` pattern (`FileSystemSyncAccessHandle` slabs in a Dedicated
-//! Worker) with an in-slab superblock + inode table so [`Io::link`] is a true hard link (`nlink`)
-//! without modifying desktop [`tapestry_store::Store`] or falling back to copies.
+//! Currently this crate models the browser `opfs-sahpool` pattern in RAM using a `BTreeMap`
+//! superblock and inode table so [`Io::link`] behaves as a hard link (`nlink`) for crash/commit
+//! testing. State does **not** persist across browser tab reloads yet; browser-persistent
+//! `FileSystemSyncAccessHandle` Dedicated Worker bindings are not wired in this crate.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 #![deny(clippy::print_stderr, clippy::print_stdout)]
@@ -293,11 +294,7 @@ impl Io for OpfsSlabIo {
     }
 
     fn volume(&self) -> io::Result<VolumeInfo> {
-        // Prototype note: `tapestry-store`'s `volume_problem` allowlist currently accepts
-        // `apfs`/`ext4`/`xfs`/`btrfs`/`ntfs`/`refs`. Reporting `apfs` here keeps `tapestry-store`
-        // untouched while testing `OpfsSlabIo` crash/lock/commit semantics; production OPFS
-        // integration will add `"opfs-sahpool"` (or a `VolumePolicy` opt-in) to `volume.rs`.
-        Ok(VolumeInfo::local("apfs"))
+        Ok(VolumeInfo::local("opfs-sahpool"))
     }
 
     fn sync_markers(&self, _extra: &[String]) -> io::Result<Vec<SyncMarker>> {
@@ -577,7 +574,9 @@ mod tests {
     use tapestry_store::{AppInfo, Commit, FilePath, OpenError, OpenOptions, Store};
 
     fn rw() -> OpenOptions {
-        OpenOptions::read_write(AppInfo::new("grimoire-web", "0.1.0"))
+        let mut opts = OpenOptions::read_write(AppInfo::new("grimoire-web", "0.1.0"));
+        opts.volume_policy.allow_opfs_slab = true;
+        opts
     }
 
     fn fp(s: &str) -> FilePath {
