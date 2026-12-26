@@ -623,11 +623,14 @@ impl<I: Io> Store<I> {
             .volume()
             .map_err(|_| unqueryable("the volume could not be queried"))?;
         check_volume(&volume, &self.opts.volume_policy)?;
-        let markers = self
-            .io
-            .sync_markers(&self.opts.extra_sync_markers)
-            .map_err(|_| unqueryable("sync markers could not be checked"))?;
-        check_sync(&markers)
+        if !self.opts.volume_policy.allow_sync_folders {
+            let markers = self
+                .io
+                .sync_markers(&self.opts.extra_sync_markers)
+                .map_err(|_| unqueryable("sync markers could not be checked"))?;
+            check_sync(&markers)?;
+        }
+        Ok(())
     }
 
     /// Issues a barrier. A failure poisons the store.

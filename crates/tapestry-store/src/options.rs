@@ -73,6 +73,15 @@ pub struct VolumePolicy {
     /// Allow ZFS. It honours `fsync`, but it is off by default because its
     /// behaviour depends on pool settings (`sync=disabled` defeats it).
     pub allow_zfs: bool,
+    /// Allow virtual `"opfs-sahpool"` slab volumes (used by `tapestry-opfs`).
+    pub allow_opfs_slab: bool,
+    /// Allow local volumes whose file system type is outside the built-in
+    /// allowlist. Remote volumes, disabled flushes, and volumes without hard
+    /// links remain refused because atomic commits depend on them.
+    pub allow_unverified_fs: bool,
+    /// Allow live projects inside detected cloud-sync folders (for example,
+    /// default macOS iCloud or Windows OneDrive `Documents` folders).
+    pub allow_sync_folders: bool,
     /// The flush mode on Linux.
     pub linux_flush: LinuxFlush,
 }

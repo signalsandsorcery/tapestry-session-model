@@ -346,3 +346,18 @@ fn a_volume_off_the_allowlist_is_refused_but_read_only_works() {
     drop(s);
     assert_eq!(image(&exfat), before);
 }
+
+#[test]
+fn allow_sync_folders_opt_in_permits_open_and_commit() {
+    let (io, _) = project();
+    io.add_marker(SyncMarker::Entry(".dropbox".to_owned()));
+
+    let mut opts = rw();
+    opts.volume_policy.allow_sync_folders = true;
+    let (mut s, _) =
+        Store::open(io.clone(), opts).expect("allow_sync_folders permits read-write open");
+    let mut c = s.begin();
+    c.write_file(fp("session.json"), b"S2".to_vec());
+    assert!(matches!(s.commit(c), Ok(CommitOutcome::Committed { .. })));
+    assert_eq!(s.read_file(&fp("session.json")).unwrap(), b"S2");
+}
