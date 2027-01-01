@@ -2,7 +2,16 @@
 
 Tapestry is pre-1.0: a minor release may change the public API. Each such change is listed here.
 
-## 0.1.0 (unreleased)
+## Unreleased
+
+### Added
+
+- `tapestry-store`: three choices on `VolumePolicy`, all off by default. `allow_sync_folders` opens a project inside a folder
+  that a cloud service syncs, `allow_unverified_fs` takes a local file system that is not on the list, and `allow_opfs_slab`
+  takes the volumes of `tapestry-opfs`.
+- `tapestry-plugin-state` and `tapestry-opfs`, two crates that are not on crates.io yet.
+
+## 0.1.0 (2026-12-20)
 
 ### Added
 
