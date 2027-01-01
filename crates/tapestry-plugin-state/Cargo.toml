@@ -8,8 +8,9 @@ license.workspace = true
 readme = "README.md"
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/tapestry-plugin-state"
 publish.workspace = true
-keywords = ["plugin", "state", "vst", "preset", "daw"]
+keywords = ["signals-and-sorcery", "plugin", "vst", "preset", "daw"]
 categories = ["multimedia::audio", "no-std", "parser-implementations"]
 
 [dependencies]

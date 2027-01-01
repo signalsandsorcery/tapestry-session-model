@@ -7,9 +7,10 @@ description = "Crash-safe storage for document projects: atomic multi-file commi
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/tapestry-store"
 publish.workspace = true
 readme = "../../README.md"
-keywords = ["storage", "crash-safety", "fsync", "autosave", "journal"]
+keywords = ["signals-and-sorcery", "storage", "crash-safety", "autosave", "journal"]
 categories = ["filesystem", "data-structures"]
 
 [features]
